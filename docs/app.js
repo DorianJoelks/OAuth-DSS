@@ -46,11 +46,11 @@
     document.querySelectorAll('.view-section').forEach((s) => s.classList.remove('active'));
     document.querySelectorAll('.nav-btn').forEach((b) => b.classList.remove('active'));
 
-    if (view === 'refs') {
+    if (view === 'refs' || view === 'hints') {
       document.getElementById('view-tools').classList.add('active');
-      document.querySelector('.nav-btn[data-view="refs"]').classList.add('active');
-      examToolsApi?.openSubTab('refs');
-      window.location.hash = 'refs';
+      document.querySelector(`.nav-btn[data-view="${view}"]`).classList.add('active');
+      examToolsApi?.openSubTab(view);
+      window.location.hash = view;
       return;
     }
 
@@ -227,8 +227,12 @@
       <section class="panel">
         <div class="section-head">
           <h2>Práctica Guiada Interactiva</h2>
-          <button id="fw-open-jwt-tool" class="btn btn-secondary btn-sm" type="button">Abrir token en Auditor JWT ↗</button>
+          <div class="btn-row">
+            <button id="fw-toggle-hints" class="btn btn-warn btn-sm" type="button">Ocultar pistas (Modo Autoevaluación)</button>
+            <button id="fw-open-jwt-tool" class="btn btn-secondary btn-sm" type="button">Abrir token en Auditor JWT ↗</button>
+          </div>
         </div>
+        <div id="fw-exam-hint" class="hint-box"></div>
         <details class="subcard" open>
           <summary><strong>Parámetros del flujo (editables)</strong></summary>
           <div class="form-grid" style="margin-top:.75rem;">
@@ -323,8 +327,159 @@
       </section>
     `;
 
+    let hintsVisible = true;
+    let lastHttpStatus = null;
+
+    function computeNextStepHint() {
+      const m = flow.practiceMode;
+      if (lastHttpStatus === 401) {
+        if (m === 'client_credentials') {
+          return {
+            stage: 'Recuperación tras 401 Unauthorized',
+            next: 'Recibiste 401 (token expirado o credenciales inválidas). Como Client Credentials NO emite refresh_token (RFC 6749 §4.4.3), vuelve a solicitar un token nuevo con POST /token (grant_type=client_credentials).',
+            evidence: 'Verifica WWW-Authenticate: Bearer error="invalid_token" (RS) o Basic (AS).',
+          };
+        }
+        if (m === 'implicit') {
+          return {
+            stage: 'Limitación de Implicit tras 401',
+            next: 'El token expiró y NO existe refresh_token en Implicit. En examen explica que esta es otra razón para migrar a Authorization Code + PKCE (S256).',
+            evidence: 'Demuestra que no hay refresh_token y que el flujo requiere nueva redirección.',
+          };
+        }
+        return {
+          stage: 'Paso siguiente: Renovación tras 401 Unauthorized',
+          next: 'El access_token expiró o fue revocado. Pulsa "POST /token (refresh_token)" para obtener un nuevo access_token y un refresh_token rotado; luego reintenta GET /api/profile.',
+          evidence: 'Observa que el refresh_token cambia (rotación). Si reusas el anterior, toda la familia se revoca.',
+        };
+      }
+
+      if (lastHttpStatus === 403) {
+        return {
+          stage: 'Diagnóstico 403 Forbidden (insufficient_scope)',
+          next: 'Tu token SÍ es válido (no es 401), pero le falta el scope requerido por ese endpoint (profile:read para /api/profile o products:read para /api/products). Solicita un nuevo token incluyendo ambos scopes.',
+          evidence: 'Diferencia clave de examen: 401 = identidad/token inválido o expirado; 403 = token válido sin permisos suficientes.',
+        };
+      }
+
+      if (m === 'pkce' || m === 'auth_code') {
+        if (!flowState.authCode && !flowState.accessToken) {
+          return {
+            stage: 'Siguiente paso: Paso A → Autorización en navegador',
+            next:
+              m === 'pkce'
+                ? '1) Genera PKCE S256 + state. 2) Pulsa "2. Abrir Consentimiento (/authorize)". Verifica que en la URL viaje code_challenge + code_challenge_method=S256 y NUNCA code_verifier.'
+                : '1) Genera state anti-CSRF. 2) Pulsa "2. Abrir Consentimiento (/authorize)". Verifica que redirect_uri sea exacta y que el AS responda 302 con ?code=...&state=...',
+            evidence: 'En DevTools Network (Preserve log): busca 302 Found y Location: ...?code=...&state=...',
+          };
+        }
+        if (flowState.authCode && !flowState.accessToken) {
+          return {
+            stage: 'Siguiente paso: Paso B → Canjear authorization_code en POST /token',
+            next:
+              m === 'pkce'
+                ? 'Ya tienes el ?code= (y verificaste que state coincide). Ahora pulsa "Intercambiar code en POST /token" para enviar code + code_verifier en el body. También puedes probar "alterar code_verifier" para ver el 400 invalid_grant.'
+                : 'Ya tienes el ?code= y el state verificado. Ahora pulsa "Intercambiar code en POST /token" (prueba alternar Basic Auth vs body) para canjear el código en back-channel.',
+            evidence: 'Busca HTTP 200 OK y header Cache-Control: no-store. Recuerda: el code es de un solo uso.',
+          };
+        }
+        return {
+          stage: 'Siguiente paso: Validar JWT, consumir APIs y probar 401 + Refresh',
+          next: 'Ya tienes access_token: 1) Revisa header/payload/exp en el Decodificador JWT. 2) Llama GET /api/profile y GET /api/products. 3) Pulsa "Simular expiración (401)", renueva con refresh_token y prueba "Reusar refresh anterior".',
+          evidence: 'Header Authorization: Bearer <token>, 200 en /api/*, 401 tras expiración y rotación de refresh_token.',
+        };
+      }
+
+      if (m === 'client_credentials') {
+        if (!flowState.accessToken) {
+          return {
+            stage: 'Siguiente paso: Autenticar el servicio en POST /token',
+            next: 'En M2M no existe /authorize ni usuario. Pulsa "POST /token (Authorization: Basic)" (método preferido RFC 6749 §2.3.1) y confirma que la respuesta NO incluye refresh_token.',
+            evidence: 'HTTP 200 OK, Cache-Control: no-store y ausencia deliberada de refresh_token.',
+          };
+        }
+        return {
+          stage: 'Siguiente paso: Consumir API y probar mínimo privilegio',
+          next: 'Llama GET /api/profile y GET /api/products. Luego cambia Scopes a "profile:read", pide otro token y llama /api/products para provocar 403 insufficient_scope.',
+          evidence: 'El claim sub identifica al servicio (service:cli_...) y nunca se ejecuta este flujo en el navegador en producción.',
+        };
+      }
+
+      if (m === 'device_code') {
+        if (!flowState.deviceCode) {
+          return {
+            stage: 'Siguiente paso: Paso A → Iniciar Device Authorization',
+            next: 'Pulsa "1. Solicitar user_code + device_code" para simular la pantalla del Smart TV o CLI.',
+            evidence: 'Respuesta 200 con device_code (privado), user_code (pantalla), verification_uri e interval.',
+          };
+        }
+        if (!flowState.accessToken) {
+          return {
+            stage: 'Siguiente paso: Probar Polling + Aprobar en verification_uri',
+            next: '1) Pulsa "Ejecutar 1 poll" antes de aprobar → verás 400 authorization_pending. 2) Pulsa "2 polls rápidos" → verás 400 slow_down (+5s). 3) Abre "2. Abrir verification_uri", autoriza el user_code y vuelve a pulsar "Ejecutar 1 poll".',
+            evidence: 'Secuencia clásica de examen RFC 8628: authorization_pending → slow_down → aprobación → 200 OK.',
+          };
+        }
+        return {
+          stage: 'Siguiente paso: Consumir APIs con el token del dispositivo',
+          next: 'El dispositivo ya recibió access_token + refresh_token. Consume GET /api/profile y GET /api/products, y prueba la rotación de refresh_token.',
+          evidence: 'Authorization: Bearer en /api/profile y /api/products.',
+        };
+      }
+
+      if (m === 'implicit') {
+        if (!flowState.accessToken) {
+          return {
+            stage: 'Siguiente paso: Demostrar la fuga en fragmento #',
+            next: 'Pulsa "Abrir /authorize?response_type=token" y aprueba. Observa cómo el access_token aparece completo tras # en la URL 302 Location, sin pasar por POST /token.',
+            evidence: 'Argumentos de examen: expuesto en URL/historial/XSS, sin PKCE, sin refresh_token → migrar a Code + PKCE (S256).',
+          };
+        }
+        return {
+          stage: 'Siguiente paso: Auditar exposición y justificar migración a PKCE',
+          next: 'Pulsa "Simular lectura XSS desde fragmento #" e intenta pulsar "POST /token (refresh_token)" para comprobar que Implicit no emite refresh_token.',
+          evidence: 'En OAuth 2.1 / RFC 9700 response_type=token está eliminado.',
+        };
+      }
+
+      // ropc
+      if (!flowState.accessToken) {
+        return {
+          stage: 'Siguiente paso: Demostrar el antipatrón grant_type=password',
+          next: 'Pulsa "Cargar usuario efímero del simulador" y luego "POST /token (grant_type=password)". Revisa en el Inspector HTTP cómo la contraseña viaja a través del cliente.',
+          evidence: 'Observa el header Deprecation: true y explica por qué OAuth 2.1 lo elimina (rompe MFA/Passkeys/SSO y expone claves).',
+        };
+      }
+      return {
+        stage: 'Siguiente paso: Remediación OAuth 2.1',
+        next: 'Inspecciona el JWT emitido y verifica la matriz de reemplazo: con usuario humano → Authorization Code + PKCE; sin usuario → Client Credentials; TV/CLI → Device Code.',
+        evidence: 'En servidores OAuth 2.1 estrictos, grant_type=password responde 400 unsupported_grant_type.',
+      };
+    }
+
+    function renderExamHint() {
+      const box = mount.querySelector('#fw-exam-hint');
+      if (!box) return;
+      if (!hintsVisible) {
+        box.style.display = 'none';
+        return;
+      }
+      box.style.display = 'block';
+      const h = computeNextStepHint();
+      box.innerHTML = `
+        <div class="hint-box-head">
+          <span class="hint-step-pill">💡 PISTA DE EXAMEN · ${esc(h.stage)}</span>
+          <button id="fw-open-playbook-link" class="btn btn-ghost btn-sm" type="button">Ver Playbook completo ↗</button>
+        </div>
+        <div class="small" style="color:#f8fafc;"><strong>Qué hacer ahora:</strong> ${esc(h.next)}</div>
+        <div class="small muted" style="margin-top:.3rem;"><strong>Evidencia / clave a revisar:</strong> ${esc(h.evidence)}</div>
+      `;
+      box.querySelector('#fw-open-playbook-link').addEventListener('click', () => switchView('hints'));
+    }
+
     // Helpers internos del flujo
     function renderFlowDiagramAndLifecycle() {
+      renderExamHint();
       window.OAuthDiagram.renderFlowDiagram({
         container: mount.querySelector('#fw-svg'),
         actors: flow.diagramActors,
@@ -357,11 +512,13 @@
     }
 
     function showHttp({ method, url, reqHeaders = {}, body = null, status, statusText, respHeaders = {}, json = null, rawBody = '' }) {
+      lastHttpStatus = status;
       flowState.lastCurl = toCurl({ method, url, headers: reqHeaders, body });
       mount.querySelector('#fw-http-status').textContent = `${method} ${url}  →  HTTP ${status} ${statusText}`;
       mount.querySelector('#fw-http-headers').textContent = JSON.stringify({ request_headers: reqHeaders, response_headers: respHeaders }, null, 2);
       mount.querySelector('#fw-http-body').textContent = json ? JSON.stringify(json, null, 2) : rawBody || '(sin cuerpo)';
       mount.querySelector('#fw-http-curl').textContent = flowState.lastCurl;
+      renderExamHint();
     }
 
     function updateJwtPreview(token) {
@@ -859,6 +1016,11 @@
       updateJwtPreview(flowState.accessToken);
       updateTokenBox();
     });
+    mount.querySelector('#fw-toggle-hints').addEventListener('click', (e) => {
+      hintsVisible = !hintsVisible;
+      e.target.textContent = hintsVisible ? 'Ocultar pistas (Modo Autoevaluación)' : 'Mostrar pistas de examen';
+      renderExamHint();
+    });
     mount.querySelector('#fw-open-jwt-tool').addEventListener('click', () => {
       examToolsApi?.syncTokenToJwtTool(flowState.accessToken);
       switchView('tools', 'jwt');
@@ -960,8 +1122,8 @@
     const hash = window.location.hash.replace(/^#/, '');
     if (hash.startsWith('flow/')) {
       openFlowWorkbench(hash.slice(5));
-    } else if (hash === 'refs') {
-      switchView('refs');
+    } else if (hash === 'refs' || hash === 'hints') {
+      switchView(hash);
     } else if (hash.startsWith('tools')) {
       const sub = hash.split('/')[1] || 'pkce';
       switchView('tools', sub);

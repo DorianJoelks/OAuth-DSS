@@ -33,6 +33,7 @@
     <div class="container nav-row">
       <button class="nav-btn active" data-view="hub" type="button">Panel de Flujos (6)</button>
       <button class="nav-btn" data-view="tools" type="button">Herramientas de Examen</button>
+      <button class="nav-btn" data-view="hints" type="button">Pistas de Examen</button>
       <button class="nav-btn" data-view="refs" type="button">Referencias Rápidas</button>
       <a class="nav-link-ext" href="https://github.com/DorianJoelks/OAuth-DSS" target="_blank" rel="noopener">GitHub Repo ↗</a>
     </div>
@@ -60,6 +61,10 @@
           <span class="pill pill-info">100% Local en Navegador</span>
         </div>
         <div class="tools-quick-grid">
+          <button class="quick-tool-card" data-open-tool="hints" type="button" style="border-color:rgba(245,158,11,.55);">
+            <strong>💡 Pistas y Playbook de Examen</strong>
+            <span class="muted small">Guía del siguiente paso, diagnóstico rápido de errores (400/401/403) y preguntas trampa.</span>
+          </button>
           <button class="quick-tool-card" data-open-tool="pkce" type="button">
             <strong>Generador y Verificador PKCE</strong>
             <span class="muted small">code_verifier (43–128) + SHA-256 Base64URL sin "=" + validador de par.</span>

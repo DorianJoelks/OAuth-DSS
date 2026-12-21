@@ -345,6 +345,7 @@ if (pm.response.code === 401 && pm.environment.get('refresh_token')) {
         <button class="tool-tab" data-tab="crypto" type="button">SHA-256 / Base64 / Basic</button>
         <button class="tool-tab" data-tab="url" type="button">Auditor de URL OAuth</button>
         <button class="tool-tab" data-tab="snippets" type="button">curl / Python / Postman</button>
+        <button class="tool-tab" data-tab="hints" type="button">💡 Pistas y Playbook</button>
         <button class="tool-tab" data-tab="refs" type="button">Referencias Rápidas</button>
       </div>
 
@@ -533,6 +534,101 @@ if (pm.response.code === 401 && pm.environment.get('refresh_token')) {
             <button id="s-copy-btn" class="btn btn-primary btn-sm" style="margin-left:auto;" type="button">Copiar código</button>
           </div>
           <pre id="s-code-out" class="code-box" style="max-height:420px;overflow-y:auto;"></pre>
+        </div>
+      </div>
+
+      <!-- TAB 5.5: PISTAS Y PLAYBOOK DE EXAMEN -->
+      <div class="tool-pane" id="pane-hints">
+        <div class="subcard" style="margin-bottom:1rem;">
+          <h3>1. Receta Rápida Paso a Paso (Si te quedas en blanco durante el examen)</h3>
+          <div class="experiments-grid">
+            <div class="experiment-card">
+              <span class="pill pill-success">Flujo #1 más evaluado</span>
+              <div style="font-weight:700;margin:.35rem 0;">Authorization Code + PKCE (S256)</div>
+              <ol class="styled-list small" style="padding-left:1.1rem;">
+                <li>Genera <code>code_verifier</code> (43–128 chars) + <code>code_challenge = BASE64URL(SHA-256)</code> sin <code>=</code> + <code>state</code>.</li>
+                <li>Abre <code>GET /authorize?response_type=code&amp;code_challenge=...&amp;code_challenge_method=S256&amp;state=...</code> con DevTools <em>Preserve log</em>.</li>
+                <li>Valida que el <code>state</code> que vuelve en el <code>302 Location</code> sea igual y copia <code>?code=</code>.</li>
+                <li>Ejecuta <code>POST /token</code> enviando <code>code</code> + <code>code_verifier</code> + <code>redirect_uri</code> exacta (sin <code>client_secret</code> si es público).</li>
+                <li>Verifica <code>Cache-Control: no-store</code>, decodifica el JWT y consume <code>/api/profile</code> y <code>/api/products</code> con <code>Authorization: Bearer</code>.</li>
+                <li>Ante <code>401</code> expirado → <code>POST /token</code> con <code>grant_type=refresh_token</code> (verifica rotación).</li>
+              </ol>
+            </div>
+
+            <div class="experiment-card">
+              <span class="pill pill-info">M2M / Confidencial</span>
+              <div style="font-weight:700;margin:.35rem 0;">Client Credentials vs. Auth Code</div>
+              <ol class="styled-list small" style="padding-left:1.1rem;">
+                <li><strong>¿Hay usuario humano?</strong> Sí → <code>Auth Code (+ PKCE)</code>. No (microservicio/cron) → <code>Client Credentials</code>.</li>
+                <li>En Client Credentials ve directo a <code>POST /token</code> con <code>Authorization: Basic base64(id:secret)</code> y <code>grant_type=client_credentials</code>.</li>
+                <li>Confirma que <strong>NO devuelve <code>refresh_token</code></strong> (RFC 6749 §4.4.3).</li>
+                <li>En Auth Code confidencial, el <code>client_secret</code> viaja <strong>solo</strong> en back-channel <code>POST /token</code>, nunca en el navegador.</li>
+              </ol>
+            </div>
+
+            <div class="experiment-card">
+              <span class="pill pill-warn">TV / CLI / RFC 8628</span>
+              <div style="font-weight:700;margin:.35rem 0;">Device Code (Polling controlado)</div>
+              <ol class="styled-list small" style="padding-left:1.1rem;">
+                <li><code>POST /device_authorization</code> → obtienes <code>device_code</code> (privado), <code>user_code</code> (pantalla), <code>verification_uri</code> e <code>interval</code>.</li>
+                <li>Poll antes de aprobar → <code>400 authorization_pending</code> (normal, seguir esperando).</li>
+                <li>Poll muy rápido → <code>400 slow_down</code> (debes sumar <code>+5s</code> al intervalo).</li>
+                <li>Aprueba <code>user_code</code> en el navegador secundario → siguiente poll devuelve <code>200 OK</code> con tokens.</li>
+              </ol>
+            </div>
+
+            <div class="experiment-card" style="border-color:rgba(239,68,68,.5);">
+              <span class="pill pill-danger">Preguntas Trampa / Deprecados</span>
+              <div style="font-weight:700;margin:.35rem 0;">Implicit y ROPC (OAuth 2.1)</div>
+              <ol class="styled-list small" style="padding-left:1.1rem;">
+                <li>Si ves <code>response_type=token</code> o <code>#access_token=</code> en URL → es <strong>Implicit (deprecado)</strong>: fuga en historial/XSS, sin PKCE, sin <code>refresh_token</code> → migrar a <strong>Code + PKCE</strong>.</li>
+                <li>Si ves <code>grant_type=password</code> con <code>username/password</code> → es <strong>ROPC (eliminado en 2.1)</strong>: el cliente ve la clave y rompe MFA/Passkeys → migrar a <strong>PKCE</strong> (con usuario) o <strong>Client Credentials</strong> (sin usuario).</li>
+              </ol>
+            </div>
+          </div>
+        </div>
+
+        <div class="subcard" style="margin-bottom:1rem;">
+          <h3>2. Diagnóstico Instantáneo: "Si ves este error, tu siguiente paso es..."</h3>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>Síntoma / Código que ves</th><th>Causa más probable</th><th>Siguiente paso exacto</th></tr></thead>
+              <tbody>
+                <tr><td><code>400 invalid_grant</code> en <code>POST /token</code></td><td>1) Reusaste un <code>code</code> ya canjeado; 2) <code>code_verifier</code> no coincide con <code>code_challenge</code>; 3) <code>redirect_uri</code> difiere en 1 carácter; 4) <code>refresh_token</code> rotado/revocado.</td><td>Comprueba el par en la pestaña <strong>Generador PKCE → Verificador</strong> o reinicia desde <code>/authorize</code> para obtener un <code>code</code> fresco.</td></tr>
+                <tr><td><code>400 invalid_request</code> en <code>/authorize</code></td><td><code>redirect_uri</code> no coincide exactamente con la registrada (o falta <code>response_type</code>/<code>client_id</code>).</td><td>Usa el <strong>Auditor de URL OAuth</strong> y verifica <code>redirect_uri</code> exacta (ej. <code>https://www.tryhackme.com</code>).</td></tr>
+                <tr><td><code>401 Unauthorized</code> en <code>/api/*</code></td><td>Token expirado (<code>exp</code>), firma inválida, revocado o falta header <code>Authorization: Bearer</code>.</td><td>Pega el token en <strong>Decodificador JWT</strong> para revisar <code>exp</code>; si expiró, renueva con <code>grant_type=refresh_token</code>.</td></tr>
+                <tr><td><code>403 Forbidden (insufficient_scope)</code></td><td>El token es válido, pero no contiene el scope exigido (<code>profile:read</code> o <code>products:read</code>).</td><td>Revisa el claim <code>scope</code> en el <strong>Decodificador JWT</strong> y solicita un nuevo token con el scope faltante.</td></tr>
+                <tr><td><code>400 authorization_pending</code> / <code>slow_down</code></td><td>Estás en Device Code (RFC 8628): el usuario aún no aprueba o hiciste polling más rápido que <code>interval</code>.</td><td>Espera el intervalo (<code>+5s</code> si salió <code>slow_down</code>) y aprueba <code>user_code</code> en <code>verification_uri</code>.</td></tr>
+                <tr><td><code>state</code> devuelto distinto al enviado</td><td>Posible ataque CSRF / Login Fixation o mezcla de dos sesiones.</td><td><strong>Aborta el intercambio</strong>; nunca canjees un <code>code</code> si <code>state</code> no coincide exactamente.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="subcard">
+          <h3>3. Flash-Hints: Preguntas Trampa Típicas de Examen (clic para revelar respuesta)</h3>
+          <div class="practice-stack" style="margin-top:.5rem;">
+            <details class="flash-hint">
+              <summary>¿Cuál es la diferencia exacta entre 401 Unauthorized y 403 Forbidden en un Resource Server OAuth 2.0?</summary>
+              <p><strong>401 (<code>invalid_token</code>):</strong> falta el token, la firma es inválida, fue revocado o ya expiró (el cliente debe renovar/re-autenticar). <strong>403 (<code>insufficient_scope</code>):</strong> el token es auténtico y vigente, pero no tiene el <code>scope</code> necesario para ese endpoint (ej. tiene <code>profile:read</code> pero intenta leer <code>/api/products</code> que exige <code>products:read</code>).</p>
+            </details>
+            <details class="flash-hint">
+              <summary>¿Por qué PKCE reemplaza la necesidad de client_secret en SPA/Móvil, pero NO convierte un cliente público en confidencial?</summary>
+              <p>PKCE no autentica la identidad estática de la aplicación; solo garantiza mediante <code>SHA-256</code> que <strong>la misma instancia que inició <code>/authorize</code> es la que canjea el <code>code</code> en <code>/token</code></strong>, bloqueando el robo de códigos por apps maliciosas o logs.</p>
+            </details>
+            <details class="flash-hint">
+              <summary>¿Por qué Client Credentials NO debe emitir refresh_token según RFC 6749 §4.4.3?</summary>
+              <p>Porque no existe un Resource Owner humano al que ahorrarle volver a iniciar sesión. Cuando el <code>access_token</code> expira, el microservicio simplemente repite <code>POST /token</code> con sus propias credenciales de cliente.</p>
+            </details>
+            <details class="flash-hint">
+              <summary>¿Qué ocurre si un atacante intenta reutilizar un authorization_code o un refresh_token ya rotado?</summary>
+              <p><strong>Authorization code:</strong> el AS responde <code>400 invalid_grant</code> y (RFC 6749 §4.1.2) debe revocar los tokens ya emitidos con ese código. <strong>Refresh token rotado:</strong> el AS detecta el reuso y revoca <strong>toda la familia de tokens</strong> de esa sesión (RFC 9700 / OAuth 2.1).</p>
+            </details>
+            <details class="flash-hint">
+              <summary>En Chrome DevTools, ¿qué dos cosas NUNCA debes ver en la URL durante Authorization Code + PKCE?</summary>
+              <p>1) <strong><code>code_verifier</code></strong> (solo viaja en el body de <code>POST /token</code>; en la URL solo va su hash <code>code_challenge</code>). 2) <strong><code>access_token</code> o <code>refresh_token</code></strong> (nunca en <code>?query</code> ni en <code>#fragment</code>; solo en la respuesta JSON de <code>POST /token</code> con <code>Cache-Control: no-store</code>).</p>
+            </details>
+          </div>
         </div>
       </div>
 
