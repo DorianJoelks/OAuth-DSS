@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OAuth 2.0 Security Workbench — Laboratorio y Herramientas de Examen</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div>
+        <div class="badge-row">
+          <span class="pill pill-info">OAuth 2.0 / 2.1 Security Lab</span>
+          <span class="pill pill-muted">Grupo 5 · cli_1e8abd8695bcaafb</span>
+          <span id="runtime-badge" class="pill pill-success">Simulador In-Browser Activo</span>
+        </div>
+        <h1 class="brand-title">OAuth 2.0 Security Workbench</h1>
+        <p class="muted" style="margin:.15rem 0 0;">Panel unificado de los 6 flujos OAuth 2.0 + Centro de Herramientas y Referencias Rápidas para examen.</p>
+      </div>
+      <div class="env-switch-box">
+        <label class="switch-label" for="global-mode">Modo de ejecución</label>
+        <select id="global-mode" class="select-input">
+          <option value="browser-mock">Simulador Integrado (GitHub Pages / Offline)</option>
+          <option value="real">Servidor del Taller (172.29.81.80 vía localhost)</option>
+        </select>
+        <div id="mode-hint" class="mini-endpoints">100% funcional sin servidor externo · HS256 Web Crypto</div>
+      </div>
+    </div>
+  </header>
+
+  <nav class="main-nav">
+    <div class="container nav-row">
+      <button class="nav-btn active" data-view="hub" type="button">Panel de Flujos (6)</button>
+      <button class="nav-btn" data-view="tools" type="button">Herramientas de Examen</button>
+      <button class="nav-btn" data-view="refs" type="button">Referencias Rápidas</button>
+      <a class="nav-link-ext" href="https://github.com/DorianJoelks/OAuth-DSS" target="_blank" rel="noopener">GitHub Repo ↗</a>
+    </div>
+  </nav>
+
+  <main class="container" style="padding-bottom:2.5rem;">
+    <!-- VIEW 1: HUB CON TARJETAS -->
+    <section id="view-hub" class="view-section active">
+      <div class="hero-strip">
+        <div>
+          <h2 style="margin:0 0 .35rem;">Elige un flujo OAuth 2.0 para practicar</h2>
+          <p class="muted" style="margin:0;">Cada tarjeta abre el laboratorio interactivo completo (analogía, diagrama SVG paso a paso, práctica en vivo con JWT/PKCE/401/Refresh, Chrome DevTools y scripts Postman/curl).</p>
+        </div>
+        <div class="btn-row">
+          <button id="hero-open-pkce" class="btn btn-primary" type="button">Practicar PKCE (Recomendado)</button>
+          <button id="hero-open-tools" class="btn btn-secondary" type="button">Abrir Herramientas de Examen</button>
+        </div>
+      </div>
+
+      <div id="flow-cards-grid" class="cards-grid"></div>
+
+      <div class="panel" style="margin-top:1.5rem;">
+        <div class="section-head">
+          <h2>Acceso Rápido — Herramientas para tu Examen</h2>
+          <span class="pill pill-info">100% Local en Navegador</span>
+        </div>
+        <div class="tools-quick-grid">
+          <button class="quick-tool-card" data-open-tool="pkce" type="button">
+            <strong>Generador y Verificador PKCE</strong>
+            <span class="muted small">code_verifier (43–128) + SHA-256 Base64URL sin "=" + validador de par.</span>
+          </button>
+          <button class="quick-tool-card" data-open-tool="jwt" type="button">
+            <strong>Decodificador y Auditor JWT</strong>
+            <span class="muted small">Header, Payload, exp/iat legible y alertas de seguridad (alg:none, expiración, scopes).</span>
+          </button>
+          <button class="quick-tool-card" data-open-tool="crypto" type="button">
+            <strong>SHA-256 / Base64URL / Basic Auth</strong>
+            <span class="muted small">Hash en tiempo real, URL Encode/Decode y codificador/decodificador Basic Auth.</span>
+          </button>
+          <button class="quick-tool-card" data-open-tool="url" type="button">
+            <strong>Inspector y Auditor de URLs OAuth</strong>
+            <span class="muted small">Desglosa ?query y #fragment y detecta fugas (verifier, token en URL, falta state).</span>
+          </button>
+          <button class="quick-tool-card" data-open-tool="snippets" type="button">
+            <strong>Snippets curl / Python / PowerShell / Postman</strong>
+            <span class="muted small">Generador listo para copiar + descarga de Colección y Environment Postman.</span>
+          </button>
+          <button class="quick-tool-card" data-open-tool="refs" type="button">
+            <strong>Referencias Rápidas de Examen</strong>
+            <span class="muted small">Buscador de parámetros esenciales, códigos HTTP (302/400/401/403), árbol de decisión y ataques.</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 2: LABORATORIO INTERACTIVO DE UN FLUJO -->
+    <section id="view-flow" class="view-section">
+      <div class="flow-topbar">
+        <button id="btn-back-hub" class="btn btn-secondary btn-sm" type="button">← Volver al Panel</button>
+        <div id="flow-switcher-pills" class="badge-row"></div>
+      </div>
+      <div id="flow-workbench-mount"></div>
+    </section>
+
+    <!-- VIEW 3: HERRAMIENTAS DE EXAMEN + REFERENCIAS -->
+    <section id="view-tools" class="view-section">
+      <div class="panel">
+        <div class="section-head">
+          <h2>Centro de Herramientas y Referencias Rápidas para Examen</h2>
+          <span class="pill pill-success">Sin dependencias · Privacidad 100% local</span>
+        </div>
+        <div id="exam-tools-mount"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL DE CONSENTIMIENTO / VERIFICACIÓN DE DISPOSITIVO (In-Browser Mock) -->
+  <div id="mock-modal-backdrop" class="modal-backdrop" style="display:none;">
+    <div class="modal-card" id="mock-modal-content"></div>
+  </div>
+
+  <footer class="footer">
+    <div class="container">
+      <span>OAuth 2.0 Security Workbench · Diseño de Software Seguro · Desplegado en GitHub Pages y ejecutable en localhost</span>
+    </div>
+  </footer>
+
+  <script src="./browser-mock.js"></script>
+  <script src="./flows-data.js"></script>
+  <script src="./svg-diagram.js"></script>
+  <script src="./exam-tools.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

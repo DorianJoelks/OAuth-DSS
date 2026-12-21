@@ -1,0 +1,9 @@
+# Nunca subir secretos locales ni variables de entorno con credenciales reales
+.env
+**/.env
+*.local.env
+
+# Logs y archivos temporales
+*.log
+.DS_Store
+Thumbs.db

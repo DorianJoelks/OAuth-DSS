@@ -1,0 +1,10 @@
+{
+  "name": "oauth2-lab-device-code",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Laboratorio local OAuth 2.0 — Device Authorization Grant (RFC 8628)",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  }
+}

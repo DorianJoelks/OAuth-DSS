@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Callback OAuth 2.0 — OAuth Security Workbench</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main class="container" style="max-width:860px;padding-top:2rem;">
+    <section class="panel">
+      <div class="badge-row" style="margin-bottom:.5rem;">
+        <span class="pill pill-info">CALLBACK CAPTURE</span>
+        <span class="pill pill-muted">Query (?) vs Fragment (#)</span>
+      </div>
+      <h1 style="margin-top:0;">Parámetros recibidos en el Callback</h1>
+      <pre id="cb-out" class="code-box">Analizando URL...</pre>
+      <div id="cb-warn" class="alert alert-danger" style="display:none;margin-top:1rem;"></div>
+      <div class="btn-row" style="margin-top:1rem;">
+        <button id="cb-copy" class="btn btn-primary" type="button">Copiar code / access_token</button>
+        <a class="btn btn-secondary" href="./index.html">Volver al Panel Principal</a>
+      </div>
+    </section>
+  </main>
+  <script>
+    (function () {
+      const q = Object.fromEntries(new URLSearchParams(window.location.search).entries());
+      const f = Object.fromEntries(new URLSearchParams(window.location.hash.replace(/^#/, '')).entries());
+      document.getElementById('cb-out').textContent = JSON.stringify({ url: window.location.href, query_params: q, fragment_params: f }, null, 2);
+      if (f.access_token) {
+        const w = document.getElementById('cb-warn');
+        w.style.display = 'block';
+        w.innerHTML = '<strong>Alerta Implicit Flow:</strong> El <code>access_token</code> llegó expuesto en el fragmento <code>#</code> de la URL.';
+      }
+      const val = q.code || f.access_token || '';
+      document.getElementById('cb-copy').addEventListener('click', () => val && navigator.clipboard.writeText(val));
+    })();
+  </script>
+</body>
+</html>

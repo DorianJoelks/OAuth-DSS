@@ -1,0 +1,552 @@
+{
+  "info": {
+    "_postman_id": "a9c8e1d4-2026-49fa-82b1-oauth2labcol01",
+    "name": "OAuth 2.0 Security Lab — 6 Flujos (Grupo 5)",
+    "description": "Colección práctica para ejercitar Authorization Code, Authorization Code + PKCE, Client Credentials, Device Code, Implicit (Deprecated), ROPC (Deprecated) y consumo de Resource Server con manejo de expiración 401 y rotación de refresh_token.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01 - Authorization Code + PKCE (Recomendado)",
+      "item": [
+        {
+          "name": "1. Generar PKCE S256 + state y armar URL /authorize",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Genera code_verifier (43+ chars Base64URL sin '=') y code_challenge S256",
+                  "const randomWords = CryptoJS.lib.WordArray.random(32);",
+                  "const toBase64Url = (wa) => wa.toString(CryptoJS.enc.Base64).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');",
+                  "const verifier = toBase64Url(randomWords);",
+                  "const challenge = toBase64Url(CryptoJS.SHA256(verifier));",
+                  "const state = toBase64Url(CryptoJS.lib.WordArray.random(16));",
+                  "",
+                  "pm.environment.set('code_verifier', verifier);",
+                  "pm.environment.set('code_challenge', challenge);",
+                  "pm.environment.set('state', state);",
+                  "",
+                  "const authUrl = `${pm.environment.get('auth_server')}${pm.environment.get('authorize_path')}?response_type=code&client_id=${encodeURIComponent(pm.environment.get('client_id'))}&redirect_uri=${encodeURIComponent(pm.environment.get('redirect_uri'))}&scope=${encodeURIComponent(pm.environment.get('scopes'))}&state=${encodeURIComponent(state)}&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`;",
+                  "console.log('=== ABRE ESTA URL EN CHROME (con DevTools > Network > Preserve log) ===');",
+                  "console.log(authUrl);",
+                  "console.log('code_verifier (NO va en la URL):', verifier);",
+                  "console.log('code_challenge (S256):', challenge);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{auth_server}}{{authorize_path}}?response_type=code&client_id={{client_id}}&redirect_uri={{redirect_uri}}&scope={{scopes}}&state={{state}}&code_challenge={{code_challenge}}&code_challenge_method=S256",
+              "host": ["{{auth_server}}"],
+              "path": ["authorize"],
+              "query": [
+                { "key": "response_type", "value": "code" },
+                { "key": "client_id", "value": "{{client_id}}" },
+                { "key": "redirect_uri", "value": "{{redirect_uri}}" },
+                { "key": "scope", "value": "{{scopes}}" },
+                { "key": "state", "value": "{{state}}" },
+                { "key": "code_challenge", "value": "{{code_challenge}}" },
+                { "key": "code_challenge_method", "value": "S256" }
+              ]
+            },
+            "description": "Ejecuta este request para generar code_verifier, code_challenge (S256) y state en el Environment y ver la URL completa en Postman Console para abrirla en Chrome."
+          }
+        },
+        {
+          "name": "2. Intercambiar auth_code + code_verifier (POST /token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 al intercambiar code + PKCE', () => pm.response.to.have.status(200));",
+                  "pm.test('Header Cache-Control incluye no-store', () => {",
+                  "  const cc = (pm.response.headers.get('Cache-Control') || '').toLowerCase();",
+                  "  pm.expect(cc).to.include('no-store');",
+                  "});",
+                  "const data = pm.response.json();",
+                  "pm.test('Incluye access_token y expires_in válido', () => {",
+                  "  pm.expect(data.access_token).to.be.a('string').and.not.empty;",
+                  "  pm.expect(data.expires_in).to.be.a('number').and.above(0);",
+                  "});",
+                  "if (data.access_token) {",
+                  "  pm.environment.set('access_token', data.access_token);",
+                  "  pm.environment.set('token_expires_at', String(Date.now() + (data.expires_in || 60) * 1000));",
+                  "}",
+                  "if (data.refresh_token) {",
+                  "  pm.environment.set('refresh_token', data.refresh_token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "grant_type", "value": "authorization_code" },
+                { "key": "client_id", "value": "{{client_id}}" },
+                { "key": "code", "value": "{{auth_code}}" },
+                { "key": "redirect_uri", "value": "{{redirect_uri}}" },
+                { "key": "code_verifier", "value": "{{code_verifier}}" }
+              ]
+            },
+            "url": {
+              "raw": "{{auth_server}}{{token_path}}",
+              "host": ["{{auth_server}}"],
+              "path": ["token"]
+            }
+          }
+        },
+        {
+          "name": "3. Experimento Negativo — code_verifier alterado (debe dar 400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('El servidor rechaza code_verifier alterado (400)', () => pm.response.to.have.status(400));",
+                  "const data = pm.response.json();",
+                  "pm.test('Error OAuth es invalid_grant', () => pm.expect(data.error).to.eql('invalid_grant'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "grant_type", "value": "authorization_code" },
+                { "key": "client_id", "value": "{{client_id}}" },
+                { "key": "code", "value": "{{auth_code}}" },
+                { "key": "redirect_uri", "value": "{{redirect_uri}}" },
+                { "key": "code_verifier", "value": "{{code_verifier}}_ALTERADO" }
+              ]
+            },
+            "url": {
+              "raw": "{{auth_server}}{{token_path}}",
+              "host": ["{{auth_server}}"],
+              "path": ["token"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Authorization Code (Cliente Confidencial)",
+      "item": [
+        {
+          "name": "1. Generar state anti-CSRF y URL /authorize",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const state = CryptoJS.lib.WordArray.random(16).toString(CryptoJS.enc.Hex);",
+                  "pm.environment.set('state', state);",
+                  "const url = `${pm.environment.get('auth_server')}${pm.environment.get('authorize_path')}?response_type=code&client_id=${encodeURIComponent(pm.environment.get('client_id'))}&redirect_uri=${encodeURIComponent(pm.environment.get('redirect_uri'))}&scope=${encodeURIComponent(pm.environment.get('scopes'))}&state=${state}`;",
+                  "console.log('Abre en navegador:', url);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{auth_server}}{{authorize_path}}?response_type=code&client_id={{client_id}}&redirect_uri={{redirect_uri}}&scope={{scopes}}&state={{state}}",
+              "host": ["{{auth_server}}"],
+              "path": ["authorize"],
+              "query": [
+                { "key": "response_type", "value": "code" },
+                { "key": "client_id", "value": "{{client_id}}" },
+                { "key": "redirect_uri", "value": "{{redirect_uri}}" },
+                { "key": "scope", "value": "{{scopes}}" },
+                { "key": "state", "value": "{{state}}" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "2. Intercambiar auth_code en back-channel (POST /token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 en intercambio confidencial', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json();",
+                  "if (d.access_token) pm.environment.set('access_token', d.access_token);",
+                  "if (d.refresh_token) pm.environment.set('refresh_token', d.refresh_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "grant_type", "value": "authorization_code" },
+                { "key": "client_id", "value": "{{client_id}}" },
+                { "key": "client_secret", "value": "{{client_secret}}" },
+                { "key": "code", "value": "{{auth_code}}" },
+                { "key": "redirect_uri", "value": "{{redirect_uri}}" }
+              ]
+            },
+            "url": {
+              "raw": "{{auth_server}}{{token_path}}",
+              "host": ["{{auth_server}}"],
+              "path": ["token"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - Client Credentials (M2M)",
+      "item": [
+        {
+          "name": "1. Solicitar token M2M (Authorization Basic)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 M2M token emitido', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json();",
+                  "pm.test('RFC 6749 §4.4.3: NO emite refresh_token', () => pm.expect(d.refresh_token).to.be.undefined);",
+                  "if (d.access_token) pm.environment.set('access_token', d.access_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "basic",
+              "basic": [
+                { "key": "username", "value": "{{client_id}}", "type": "string" },
+                { "key": "password", "value": "{{client_secret}}", "type": "string" }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "grant_type", "value": "client_credentials" },
+                { "key": "scope", "value": "{{scopes}}" }
+              ]
+            },
+            "url": {
+              "raw": "{{auth_server}}{{token_path}}",
+              "host": ["{{auth_server}}"],
+              "path": ["token"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 - Device Code (RFC 8628)",
+      "item": [
+        {
+          "name": "1. Solicitar device_code y user_code",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 device_authorization', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json();",
+                  "pm.environment.set('device_code', d.device_code || '');",
+                  "pm.environment.set('user_code', d.user_code || '');",
+                  "console.log('Abre en navegador:', d.verification_uri_complete || d.verification_uri);",
+                  "console.log('Ingresa user_code:', d.user_code);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "client_id", "value": "{{client_id}}" },
+                { "key": "scope", "value": "{{scopes}}" }
+              ]
+            },
+            "url": {
+              "raw": "{{auth_server}}{{device_auth_path}}",
+              "host": ["{{auth_server}}"],
+              "path": ["device_authorization"]
+            }
+          }
+        },
+        {
+          "name": "2. Polling POST /token (device_code)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const d = pm.response.json();",
+                  "if (pm.response.code === 200 && d.access_token) {",
+                  "  pm.environment.set('access_token', d.access_token);",
+                  "  if (d.refresh_token) pm.environment.set('refresh_token', d.refresh_token);",
+                  "  pm.test('Dispositivo autorizado y token guardado', () => pm.expect(d.access_token).to.be.a('string'));",
+                  "} else {",
+                  "  pm.test('Estado controlado de polling (authorization_pending o slow_down)', () => {",
+                  "    pm.expect(['authorization_pending', 'slow_down']).to.include(d.error);",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "grant_type", "value": "urn:ietf:params:oauth:grant-type:device_code" },
+                { "key": "device_code", "value": "{{device_code}}" },
+                { "key": "client_id", "value": "{{client_id}}" }
+              ]
+            },
+            "url": {
+              "raw": "{{auth_server}}{{token_path}}",
+              "host": ["{{auth_server}}"],
+              "path": ["token"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 - Implicit (Deprecated)",
+      "item": [
+        {
+          "name": "1. URL /authorize?response_type=token (Demo antipatrón)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{auth_server}}{{authorize_path}}?response_type=token&client_id={{client_id}}&redirect_uri={{redirect_uri}}&scope={{scopes}}&state={{state}}",
+              "host": ["{{auth_server}}"],
+              "path": ["authorize"],
+              "query": [
+                { "key": "response_type", "value": "token" },
+                { "key": "client_id", "value": "{{client_id}}" },
+                { "key": "redirect_uri", "value": "{{redirect_uri}}" },
+                { "key": "scope", "value": "{{scopes}}" },
+                { "key": "state", "value": "{{state}}" }
+              ]
+            },
+            "description": "Abre esta URL en Chrome DevTools para observar el access_token expuesto directamente en el fragmento # de la redirección 302."
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 - Resource Owner Password (Deprecated)",
+      "item": [
+        {
+          "name": "1. POST /token (grant_type=password — Demo antipatrón)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const d = pm.response.json();",
+                  "if (pm.response.code === 200 && d.access_token) {",
+                  "  pm.environment.set('access_token', d.access_token);",
+                  "  if (d.refresh_token) pm.environment.set('refresh_token', d.refresh_token);",
+                  "}",
+                  "pm.test('Verifica advertencia o eliminación en servidores OAuth 2.1', () => {",
+                  "  pm.expect([200, 400]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "grant_type", "value": "password" },
+                { "key": "client_id", "value": "{{client_id}}" },
+                { "key": "username", "value": "{{ropc_username}}" },
+                { "key": "password", "value": "{{ropc_password}}" },
+                { "key": "scope", "value": "{{scopes}}" }
+              ]
+            },
+            "url": {
+              "raw": "{{auth_server}}{{token_path}}",
+              "host": ["{{auth_server}}"],
+              "path": ["token"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 - Resource Server, Expiración 401 y Refresh Rotation",
+      "item": [
+        {
+          "name": "GET /api/profile (con auto-refresh si responde 401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 401 && pm.environment.get('refresh_token')) {",
+                  "  console.warn('401 Unauthorized detectado -> disparando renovación con refresh_token...');",
+                  "  pm.sendRequest({",
+                  "    url: pm.environment.get('auth_server') + pm.environment.get('token_path'),",
+                  "    method: 'POST',",
+                  "    header: { 'Content-Type': 'application/x-www-form-urlencoded' },",
+                  "    body: {",
+                  "      mode: 'urlencoded',",
+                  "      urlencoded: [",
+                  "        { key: 'grant_type', value: 'refresh_token' },",
+                  "        { key: 'client_id', value: pm.environment.get('client_id') },",
+                  "        { key: 'refresh_token', value: pm.environment.get('refresh_token') }",
+                  "      ]",
+                  "    }",
+                  "  }, (err, res) => {",
+                  "    if (!err && res.code === 200) {",
+                  "      const data = res.json();",
+                  "      pm.environment.set('previous_refresh_token', pm.environment.get('refresh_token'));",
+                  "      pm.environment.set('access_token', data.access_token);",
+                  "      if (data.refresh_token) pm.environment.set('refresh_token', data.refresh_token);",
+                  "      console.log('Tokens rotados y actualizados en Environment. Vuelve a enviar /api/profile.');",
+                  "    }",
+                  "  });",
+                  "} else {",
+                  "  pm.test('HTTP 200 /api/profile con Bearer válido', () => pm.response.to.have.status(200));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "url": {
+              "raw": "{{resource_server}}/api/profile",
+              "host": ["{{resource_server}}"],
+              "path": ["api", "profile"]
+            }
+          }
+        },
+        {
+          "name": "GET /api/products (requiere scope products:read)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 (o 403 si falta scope products:read)', () => {",
+                  "  pm.expect([200, 403]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{access_token}}" }
+            ],
+            "url": {
+              "raw": "{{resource_server}}/api/products",
+              "host": ["{{resource_server}}"],
+              "path": ["api", "products"]
+            }
+          }
+        },
+        {
+          "name": "POST /token — Renovar manualmente con refresh_token (Rotación)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 renovación exitosa', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json();",
+                  "if (d.access_token) {",
+                  "  pm.environment.set('access_token', d.access_token);",
+                  "  pm.environment.set('token_expires_at', String(Date.now() + (d.expires_in || 60) * 1000));",
+                  "}",
+                  "if (d.refresh_token) {",
+                  "  pm.environment.set('previous_refresh_token', pm.environment.get('refresh_token'));",
+                  "  pm.environment.set('refresh_token', d.refresh_token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/x-www-form-urlencoded" }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "grant_type", "value": "refresh_token" },
+                { "key": "client_id", "value": "{{client_id}}" },
+                { "key": "refresh_token", "value": "{{refresh_token}}" }
+              ]
+            },
+            "url": {
+              "raw": "{{auth_server}}{{token_path}}",
+              "host": ["{{auth_server}}"],
+              "path": ["token"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

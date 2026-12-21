@@ -1,0 +1,10 @@
+{
+  "name": "oauth2-lab-implicit-deprecated",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Laboratorio local OAuth 2.0 — Implicit Grant (DEPRECADO en OAuth 2.1 / RFC 9700)",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  }
+}
